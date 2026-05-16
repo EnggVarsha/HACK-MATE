@@ -1,10 +1,32 @@
 "use client";
 import { useState, useEffect } from "react";
+import { useForm } from "react-hook-form";
+import { z } from "zod";
+import { zodResolver } from "@hookform/resolvers/zod";
 import { store, Project } from "../../lib/store";
-import { ArrowRight, Code2, Sparkles, Zap, LayoutTemplate, GitGraph, Box, Clock, Trash2, Moon, Sun } from "lucide-react";
+import { ArrowRight, Code2, Sparkles, Zap, LayoutTemplate, GitGraph, Box, Clock, Trash2, Moon, Sun, AlertCircle } from "lucide-react";
 import { useTheme } from '../../context/ThemeContext';
-
 import { User } from "../../lib/firebase";
+
+// Define Zod schema for validation
+const promptSchema = z.object({
+  prompt: z.string()
+    .min(3, "Problem statement must be at least 3 characters")
+    .max(500, "Problem statement cannot exceed 500 characters")
+    .trim()
+    .refine((val) => val.trim().length > 0, "Problem statement cannot be empty"),
+});
+
+const teamIdSchema = z.object({
+  teamId: z.string()
+    .min(5, "Team ID must be at least 5 characters")
+    .max(12, "Team ID cannot exceed 12 characters")
+    .regex(/^[A-Z0-9-]+$/, "Team ID can only contain uppercase letters, numbers, and hyphens")
+    .transform((val) => val.toUpperCase().startsWith('HM-') ? val.toUpperCase() : `HM-${val.toUpperCase()}`),
+});
+
+type PromptFormData = z.infer<typeof promptSchema>;
+type TeamIdFormData = z.infer<typeof teamIdSchema>;
 
 export type HeroWaveProps = {
     onPromptSubmit?: (value: string) => void;
@@ -38,12 +60,36 @@ export function HeroWave({
     onLogout
 }: HeroWaveProps) {
     const { isDark, toggleTheme } = useTheme();
-    const [prompt, setPrompt] = useState("");
     const [recentProjects, setRecentProjects] = useState<Project[]>([]);
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
     const [isJoining, setIsJoining] = useState(false);
-    const [teamIdInput, setTeamIdInput] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
+
+    // Initialize react-hook-form with zod resolver
+    const {
+        register: registerPrompt,
+        handleSubmit: handlePromptSubmit,
+        formState: { errors: promptErrors, isSubmitting: isPromptSubmitting },
+        reset: resetPrompt
+    } = useForm<PromptFormData>({
+        resolver: zodResolver(promptSchema),
+        defaultValues: {
+            prompt: ""
+        }
+    });
+
+    const {
+        register: registerTeamId,
+        handleSubmit: handleTeamIdSubmit,
+        formState: { errors: teamIdErrors, isSubmitting: isTeamIdSubmitting },
+        reset: resetTeamId,
+        setValue: setTeamIdValue
+    } = useForm<TeamIdFormData>({
+        resolver: zodResolver(teamIdSchema),
+        defaultValues: {
+            teamId: ""
+        }
+    });
 
     const fetchRecent = async () => {
         const projects = await store.getProjects();
@@ -58,9 +104,22 @@ export function HeroWave({
         return () => window.removeEventListener('project-list-updated', fetchRecent);
     }, []);
 
-    const handleSubmit = (e: React.FormEvent) => {
-        e.preventDefault();
-        onPromptSubmit?.(prompt);
+    // Handle prompt form submission
+    const onPromptFormSubmit = (data: PromptFormData) => {
+        onPromptSubmit?.(data.prompt);
+        resetPrompt(); // Clear form after successful submission
+    };
+
+    // Handle team join form submission
+    const onTeamFormSubmit = async (data: TeamIdFormData) => {
+        setIsSubmitting(true);
+        try {
+            await onJoinTeam?.(data.teamId);
+            resetTeamId(); // Clear form after successful join
+            setIsJoining(false); // Close team join modal
+        } finally {
+            setIsSubmitting(false);
+        }
     };
 
     const allSuggestions = [
@@ -88,6 +147,27 @@ export function HeroWave({
     );
 
     const displayedSuggestions = showAllSuggestions ? filteredSuggestions : filteredSuggestions.slice(0, 4);
+
+    function setPromptValue(label: string) {
+        // Populate the prompt form with the selected suggestion and focus the input
+        try {
+            resetPrompt({ prompt: label });
+            // Try to focus the prompt input/textarea if present
+            const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement>('[name="prompt"]');
+            if (el) {
+                el.focus();
+                // place caret at end
+                const len = el.value.length;
+                if (el.setSelectionRange) el.setSelectionRange(len, len);
+            }
+        } catch (e) {
+            console.warn('Failed to set prompt value', e);
+        }
+    }
+
+    function setValue(arg0: string, label: string) {
+        throw new Error("Function not implemented.");
+    }
 
     return (
         <div className="relative min-h-screen flex flex-col overflow-hidden bg-white dark:bg-gray-900 text-gray-900 dark:text-white selection:bg-gray-900 selection:text-white font-sans">
@@ -310,38 +390,26 @@ export function HeroWave({
                                           <p className="text-sm text-gray-500 dark:text-gray-300">Enter the unique Team ID shared by your teammate.</p>
                              </div>
                              <form
-                                onSubmit={async (e) => {
-                                    e.preventDefault();
-                                    if (!teamIdInput.trim()) return;
-                                    setIsSubmitting(true);
-                                    const fullId = teamIdInput.toUpperCase().startsWith('HM-') ? teamIdInput.toUpperCase() : `HM-${teamIdInput.toUpperCase()}`;
-                                    try {
-                                        await onJoinTeam?.(fullId);
-                                    } finally {
-                                        setIsSubmitting(false);
-                                    }
-                                }} 
+                                onSubmit={handleTeamIdSubmit(onTeamFormSubmit)} 
                                 className="relative flex flex-col sm:flex-row items-stretch sm:items-center bg-indigo-50 rounded-2xl sm:rounded-[2rem] shadow-2xl border-2 border-indigo-200 p-2 focus-within:ring-4 focus-within:ring-indigo-100 transition-all dark:bg-indigo-950/40 dark:border-indigo-800/60 dark:focus-within:ring-indigo-900/40"
                             >
                                 <div className="flex-1 relative">
                                     <Code2 className="absolute left-6 top-1/2 -translate-y-1/2 w-6 h-6 text-indigo-400" />
                                     <input
-                                        type="text"
-                                        value={teamIdInput}
-                                        onChange={(e) => setTeamIdInput(e.target.value.toUpperCase())}
+                                        {...registerTeamId("teamId")}
                                         maxLength={12}
                                         placeholder="HM-XXXXXX"
-                                        disabled={isSubmitting}
+                                        disabled={isTeamIdSubmitting}
                                         className="w-full h-14 sm:h-20 pl-16 pr-4 bg-transparent border-none text-indigo-900 placeholder:text-indigo-200 focus:ring-0 text-2xl font-black tracking-widest uppercase disabled:opacity-50 dark:text-indigo-100 dark:placeholder:text-indigo-400"
                                         autoFocus
                                     />
                                 </div>
                                 <button
                                     type="submit"
-                                    disabled={isSubmitting}
+                                    disabled={isTeamIdSubmitting}
                                     className="bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white h-12 sm:h-16 py-4 px-12 rounded-xl sm:rounded-full font-black text-lg transition-all flex items-center justify-center gap-3 shadow-lg shadow-indigo-600/20"
                                 >
-                                    {isSubmitting ? (
+                                    {isTeamIdSubmitting ? (
                                         <>
                                             <div className="w-5 h-5 border-3 border-white/30 border-t-white rounded-full animate-spin" />
                                             Joining...
@@ -351,6 +419,13 @@ export function HeroWave({
                                     )}
                                 </button>
                             </form>
+                            {/* Display validation errors */}
+                            {teamIdErrors.teamId && (
+                                <div className="mt-3 flex items-center justify-center gap-2 text-red-500 text-sm font-medium">
+                                    <AlertCircle className="w-4 h-4" />
+                                    <span>{teamIdErrors.teamId.message}</span>
+                                </div>
+                            )}
                             <button
                                 onClick={() => setIsJoining(false)}
                                 className="mt-6 text-xs font-black text-gray-400 hover:text-indigo-500 uppercase tracking-widest text-center block mx-auto py-2 px-4 rounded-xl hover:bg-gray-50 transition-all dark:text-gray-500 dark:hover:text-indigo-300 dark:hover:bg-gray-900"
@@ -360,13 +435,11 @@ export function HeroWave({
                         </div>
                     ) : (
                         <>
-                            <form onSubmit={handleSubmit} className="relative flex flex-col sm:flex-row items-stretch sm:items-center bg-white rounded-2xl sm:rounded-[2rem] shadow-xl border border-gray-100 p-2 focus-within:ring-2 focus-within:ring-gray-100 transition-all dark:bg-gray-900/80 dark:border-gray-700 dark:focus-within:ring-gray-700">
+                            <form onSubmit={handlePromptSubmit(onPromptFormSubmit)} className="relative flex flex-col sm:flex-row items-stretch sm:items-center bg-white rounded-2xl sm:rounded-[2rem] shadow-xl border border-gray-100 p-2 focus-within:ring-2 focus-within:ring-gray-100 transition-all dark:bg-gray-900/80 dark:border-gray-700 dark:focus-within:ring-gray-700">
                                 <div className="flex-1 relative">
                                     <Box className="absolute left-5 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
                                     <input
-                                        type="text"
-                                        value={prompt}
-                                        onChange={(e) => setPrompt(e.target.value)}
+                                        {...registerPrompt("prompt")}
                                         maxLength={500}
                                         placeholder="Paste your problem statement..."
                                         className="w-full h-14 sm:h-16 pl-14 pr-4 bg-transparent border-none text-gray-900 placeholder:text-gray-400 focus:ring-0 text-base sm:text-lg font-medium dark:text-gray-100 dark:placeholder:text-gray-500"
@@ -375,11 +448,26 @@ export function HeroWave({
                                 </div>
                                 <button
                                     type="submit"
-                                    className="bg-gray-900 hover:bg-black text-white h-12 sm:h-auto py-4 px-10 rounded-xl sm:rounded-full font-bold text-base transition-all transform hover:scale-[1.02] active:scale-95 flex items-center justify-center gap-2 shadow-xl shadow-gray-900/20 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-100"
+                                    disabled={isPromptSubmitting}
+                                    className="bg-gray-900 hover:bg-black disabled:bg-gray-400 text-white h-12 sm:h-auto py-4 px-10 rounded-xl sm:rounded-full font-bold text-base transition-all transform hover:scale-[1.02] active:scale-95 flex items-center justify-center gap-2 shadow-xl shadow-gray-900/20 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-100"
                                 >
-                                    Start Project <ArrowRight className="w-4 h-4" />
+                                    {isPromptSubmitting ? (
+                                        <>
+                                            <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                                            Processing...
+                                        </>
+                                    ) : (
+                                        <>Start Project <ArrowRight className="w-4 h-4" /></>
+                                    )}
                                 </button>
                             </form>
+                            {/* Display validation errors for prompt */}
+                            {promptErrors.prompt && (
+                                <div className="mt-3 flex items-center justify-center gap-2 text-red-500 text-sm font-medium">
+                                    <AlertCircle className="w-4 h-4" />
+                                    <span>{promptErrors.prompt.message}</span>
+                                </div>
+                            )}
                             <div className="mt-8 flex flex-col items-center gap-4 animate-in fade-in slide-in-from-top-2 duration-700 delay-300">
                                 <div className="flex items-center gap-4">
                                     <div className="h-px w-8 bg-gray-100 dark:bg-gray-800" />
@@ -420,7 +508,11 @@ export function HeroWave({
                         {displayedSuggestions.map((s, i) => (
                             <button
                                 key={i}
-                                onClick={() => setPrompt(s.label)}
+                                onClick={() => {
+                                    setPromptValue(s.label);
+                                    // Also update react-hook-form value
+                                    setValue("prompt", s.label);
+                                }}
                                 className="px-4 py-2 rounded-xl bg-white border border-gray-100 text-xs font-bold text-gray-500 hover:border-gray-300 hover:text-gray-900 hover:bg-gray-50 transition-all shadow-sm dark:bg-gray-900 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
                             >
                                 {s.label}
@@ -552,4 +644,3 @@ function FeatureCard({ icon, title, desc }: { icon: React.ReactNode, title: stri
         </div>
     );
 }
-
